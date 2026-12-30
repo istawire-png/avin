@@ -3,10 +3,11 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer"><title>آوین</title>
 <style>body{font-family:Tahoma,sans-serif;text-align:center;padding:3em 1em}button{font:inherit;padding:.7em 2em}</style></head>
-<body><h2>آوین</h2><p id="s">در حال پیدا کردن رایانه مرکزی…</p><button onclick="location.reload()">تلاش دوباره</button>
+<body><h2>آوین</h2><p id="s">در حال پیدا کردن رایانه مرکزی…</p><button id="again" type="button">تلاش دوباره</button>
 <script>
 (function () {
   var box = document.getElementById('s');
+  var button = document.getElementById('again');
   function say(t) { box.textContent = t; }
   function hex(v) { return /^[0-9a-f]{32}$/i.test(v || ''); }
   var p = new URLSearchParams(location.hash.slice(1));
@@ -14,6 +15,24 @@
   var all = {}, last = '';
   try { all = JSON.parse(localStorage.getItem('avinShops') || '{}'); last = localStorage.getItem('avinLast') || ''; } catch (e) {}
   var id = p.get('i') || last, g = p.get('g'), t = p.get('t'), code = p.get('c');
+  var oldHost = (p.get('u') || '').toLowerCase(), r = p.get('r'), s = p.get('s');
+  // اگر Gist جواب ندهد به همان تونل قبلی برمی‌گردیم؛ توکن آن‌جا در حافظه مرورگر ذخیره شده است.
+  var fallbackHost = /^[a-z0-9.-]+\.(?:pinggy\.link|pinggy\.online|pinggy-free\.link|pinggy\.net)$/i.test(oldHost) ? oldHost : '';
+  // اگر همین چند ثانیه پیش به همان تونل برگشتیم و صفحه دوباره آمد، حلقه است؛ دیگر برنمی‌گردیم.
+  function backAllowed(host) {
+    try {
+      var b = JSON.parse(localStorage.getItem('avinBack') || '{}');
+      if (b && b.host === host && Date.now() - (b.at || 0) < 30000) return false;
+    } catch (e) {}
+    return true;
+  }
+  async function goBack() {
+    if (!fallbackHost || !backAllowed(fallbackHost)) return false;
+    if (!await alive('https://' + fallbackHost)) return false;
+    try { localStorage.setItem('avinBack', JSON.stringify({ host: fallbackHost, at: Date.now() })); } catch (e) {}
+    location.replace('https://' + fallbackHost + '/mobile.html?from=home');
+    return true;
+  }
   var shop = all[id];
   if (hex(id) && hex(g)) {
     // لینک دستکاری‌شده نباید اطلاعات ذخیره‌شده را عوض کند
@@ -21,19 +40,117 @@
     shop = shop || { g: g };
     if (!shop.t) shop.g = g;
     if (t) shop.t = t;
+    if (r && s) { shop.r = r; shop.s = s; }
     all[id] = shop;
     try { localStorage.setItem('avinShops', JSON.stringify(all)); if (shop.t || !last) localStorage.setItem('avinLast', id); }
     catch (e) { return say('مرورگر اجازه ذخیره نمی‌دهد. حالت خصوصی را ببندید.'); }
   }
   if (!shop) return say('ابتدا کد QR رایانه مرکزی را اسکن کنید.');
-  fetch('https://api.github.com/gists/' + shop.g, { cache: 'no-store' })
-    .then(function (r) { if (!r.ok) throw 0; return r.json(); })
-    .then(function (j) {
-      var url = JSON.parse(j.files['avin-' + id + '.json'].content).url;
-      if (!/^https:\/\/(?:[a-z0-9-]+\.)+(?:pinggy\.link|pinggy\.online|pinggy-free\.link|pinggy\.net)$/i.test(url)) throw 0;
-      location.replace(url + '/mobile.html' + (code ? '?code=' + encodeURIComponent(code) : '') +
-        (shop.t ? '#t=' + encodeURIComponent(shop.t) : ''));
-    })
-    .catch(function () { say('آدرس دریافت نشد. اینترنت را بررسی و چند دقیقه بعد دوباره تلاش کنید.'); });
+
+  var timer = null, seq = 0;
+  function hashToMobile() {
+    var h = [];
+    if (shop.t) h.push('t=' + encodeURIComponent(shop.t));
+    if (shop.r && shop.s) { h.push('r=' + encodeURIComponent(shop.r)); h.push('s=' + encodeURIComponent(shop.s)); }
+    return h.length ? '#' + h.join('&') : '';
+  }
+  function go(url) {
+    location.replace(url.replace(/\/+$/, '') + '/mobile.html' + (code ? '?code=' + encodeURIComponent(code) : '') + hashToMobile());
+  }
+  // اگر آدرس داخل Gist همان آدرس قبلی گوشی است، بررسی می‌کنیم آیا واقعاً کار می‌کند.
+  // پاسخ واقعی /health خوانده می‌شود؛ صفحه خطای Pinggy (حتی اگر کد ۲۰۰ داشته باشد) پاسخ آوین نیست.
+  function alive(url) {
+    return new Promise(function (resolve) {
+      var ctl = window.AbortController ? new AbortController() : null;
+      var done = false;
+      var finish = function (ok) { if (done) return; done = true; clearTimeout(to); resolve(ok); };
+      var to = setTimeout(function () { if (ctl) try { ctl.abort(); } catch (e) {} finish(false); }, 6000);
+      try {
+        fetch(url + '/health?_=' + Date.now(), { cache: 'no-store', signal: ctl ? ctl.signal : undefined })
+          .then(function (res) {
+            if (!res || !res.ok) return finish(false);
+            return res.json().then(function (j) {
+              finish(!!(j && j.success === true && j.service === 'Avin' && j.running === true));
+            }, function () { finish(false); });
+          }, function () { finish(false); });
+      } catch (e) { finish(false); }
+    });
+  }
+  async function readAddress() {
+    var res;
+    try { res = await fetch('https://api.github.com/gists/' + shop.g, { cache: 'no-store' }); }
+    catch (e) { throw new Error('fetch'); }
+    if (res.status === 403 || res.status === 429) throw new Error('limit');
+    if (!res.ok) throw new Error('http');
+    var j;
+    try { j = await res.json(); } catch (e) { throw new Error('empty'); }
+    var file = j && j.files && j.files['avin-' + id + '.json'];
+    if (!file) throw new Error('empty');
+    var url = '';
+    try { url = JSON.parse(file.content).url; } catch (e) { throw new Error('empty'); }
+    var host = '';
+    try { host = new URL(url).hostname; } catch (e) { throw new Error('empty'); }
+    if (!/\.(?:pinggy\.link|pinggy\.online|pinggy-free\.link|pinggy\.net)$/i.test(host)) throw new Error('empty');
+    return url;
+  }
+  async function fail(kind) {
+    button.disabled = false;
+    if (await goBack()) return;
+    if (kind === 'limit') say('سرویس‌دهنده آدرس موقتاً درخواست را نپذیرفت (محدودیت تعداد). چند دقیقه دیگر «تلاش دوباره» را بزنید.');
+    else if (kind === 'http') say('صفحه آدرس پاسخ نداد. کمی بعد «تلاش دوباره» را بزنید.');
+    else if (kind === 'fetch') say('به صفحه آدرس دسترسی نیست. اینترنت گوشی را بررسی و دوباره تلاش کنید.');
+    else if (kind === 'stale') say('رایانه مرکزی هنوز آدرس تازه‌ای اعلام نکرده است. مطمئن شوید آوین روی رایانه روشن و به اینترنت وصل است، چند لحظه بعد دوباره تلاش کنید.');
+    else say('آدرس رایانه مرکزی پیدا نشد. مطمئن شوید آوین روی رایانه روشن و به اینترنت وصل است، سپس دوباره تلاش کنید.');
+  }
+  async function load() {
+    if (timer) { clearTimeout(timer); timer = null; }
+    var mine = ++seq;
+    var stale = function () { return mine !== seq; };
+    button.disabled = true;
+    // تا ۵ دقیقه با فاصله‌های بیشتر دنبال آدرس تازه می‌گردد؛ اگر Gist دیر به‌روز شود، کاربر دستی تلاش نکند.
+    // اگر کاربر از تونل آمده باشد، بیش از ۱۲ ثانیه روی github.io نمی‌ماند و به تونل قبلی برمی‌گردد.
+    var attempt = 0, started = Date.now(), delay = 3000;
+    var keepTrying = function () { return Date.now() - started < (fallbackHost ? 12000 : 300000); };
+    var nextWait = async function () {
+      await wait(delay);
+      delay = Math.min(15000, Math.round(delay * 1.5));
+    };
+    say('در حال پیدا کردن رایانه مرکزی…');
+    while (!stale()) {
+      attempt++;
+      try {
+        var url = await readAddress();
+        if (stale()) return;
+        // فقط به آدرسی می‌رویم که واقعاً آوین است؛ تونل مرده یا صفحه خطای Pinggy قبول نیست.
+        var ok = await alive(url);
+        if (stale()) return;
+        if (ok) { go(url); return; }
+        if (keepTrying()) {
+          say(oldHost ? 'در حال گرفتن آدرس تازه از رایانه مرکزی…' : 'آدرس رایانه مرکزی هنوز آماده نیست؛ دوباره تلاش می‌شود…');
+          await nextWait();
+          continue;
+        }
+        await fail(oldHost ? 'stale' : 'empty');
+        return;
+      } catch (error) {
+        if (stale()) return;
+        var kind = (error && error.message) || 'empty';
+        if ((kind === 'fetch' || fallbackHost) && keepTrying()) {
+          say(kind === 'fetch' ? 'ارتباط برقرار نشد؛ دوباره تلاش می‌شود…' : 'در حال گرفتن آدرس تازه از رایانه مرکزی…');
+          await nextWait();
+          continue;
+        }
+        await fail(kind);
+        return;
+      }
+    }
+  }
+  function wait(ms) { return new Promise(function (resolve) { timer = setTimeout(resolve, ms); }); }
+  button.addEventListener('click', function () {
+    // تلاش دستی: قفل حلقه پاک می‌شود تا برگشت به تونل قبلی دوباره ممکن باشد.
+    try { localStorage.removeItem('avinBack'); } catch (e) {}
+    load();
+  });
+  load();
 })();
 </script></body></html>
