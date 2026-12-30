@@ -30,7 +30,7 @@
     .then(function (r) { if (!r.ok) throw 0; return r.json(); })
     .then(function (j) {
       var url = JSON.parse(j.files['avin-' + id + '.json'].content).url;
-      if (!/^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/i.test(url)) throw 0;
+      if (!/^https:\/\/(?:[a-z0-9-]+\.)+(?:pinggy\.link|pinggy\.online|pinggy-free\.link|pinggy\.net)$/i.test(url)) throw 0;
       location.replace(url + '/mobile.html' + (code ? '?code=' + encodeURIComponent(code) : '') +
         (shop.t ? '#t=' + encodeURIComponent(shop.t) : ''));
     })
