@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="fa" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer"><title>آوین</title>
+<style>body{font-family:Tahoma,sans-serif;text-align:center;padding:3em 1em}button{font:inherit;padding:.7em 2em}</style></head>
+<body><h2>آوین</h2><p id="s">در حال پیدا کردن رایانه مرکزی…</p><button onclick="location.reload()">تلاش دوباره</button>
+<script>
+(function () {
+  var box = document.getElementById('s');
+  function say(t) { box.textContent = t; }
+  function hex(v) { return /^[0-9a-f]{32}$/i.test(v || ''); }
+  var p = new URLSearchParams(location.hash.slice(1));
+  history.replaceState(null, '', location.pathname);
+  var all = {}, last = '';
+  try { all = JSON.parse(localStorage.getItem('avinShops') || '{}'); last = localStorage.getItem('avinLast') || ''; } catch (e) {}
+  var id = p.get('i') || last, g = p.get('g'), t = p.get('t'), code = p.get('c');
+  var shop = all[id];
+  if (hex(id) && hex(g)) {
+    // لینک دستکاری‌شده نباید اطلاعات ذخیره‌شده را عوض کند
+    if (shop && shop.t && shop.g !== g) return say('این لینک معتبر نیست.');
+    shop = shop || { g: g };
+    if (!shop.t) shop.g = g;
+    if (t) shop.t = t;
+    all[id] = shop;
+    try { localStorage.setItem('avinShops', JSON.stringify(all)); if (shop.t || !last) localStorage.setItem('avinLast', id); }
+    catch (e) { return say('مرورگر اجازه ذخیره نمی‌دهد. حالت خصوصی را ببندید.'); }
+  }
+  if (!shop) return say('ابتدا کد QR رایانه مرکزی را اسکن کنید.');
+  fetch('https://api.github.com/gists/' + shop.g, { cache: 'no-store' })
+    .then(function (r) { if (!r.ok) throw 0; return r.json(); })
+    .then(function (j) {
+      var url = JSON.parse(j.files['avin-' + id + '.json'].content).url;
+      if (!/^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/i.test(url)) throw 0;
+      location.replace(url + '/mobile.html' + (code ? '?code=' + encodeURIComponent(code) : '') +
+        (shop.t ? '#t=' + encodeURIComponent(shop.t) : ''));
+    })
+    .catch(function () { say('آدرس دریافت نشد. اینترنت را بررسی و چند دقیقه بعد دوباره تلاش کنید.'); });
+})();
+</script></body></html>
